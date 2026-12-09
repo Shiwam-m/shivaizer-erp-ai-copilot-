@@ -1,0 +1,322 @@
+<div class="shell">
+  <!-- LOGIN VIEW -->
+  <ng-container *ngIf="!currentUser; else dashboardTpl">
+    <div class="login-wrap">
+      <div class="login-card">
+        <div class="brand-tag">SHIVAIZER ERP INTELLIGENCE</div>
+        <h1>Multi-Tenant ERP AI Copilot</h1>
+        <p class="subtitle">
+          Backend-enforced tenant isolation (separate MySQL DB per client), RBAC, and SQL-safe AI analytics.
+        </p>
+
+        <form (ngSubmit)="submitLogin()" class="login-form">
+          <label>
+            Username
+            <input type="text" [(ngModel)]="username" name="username" placeholder="e.g. alpha_admin" required />
+          </label>
+          <label>
+            Password
+            <input type="password" [(ngModel)]="password" name="password" placeholder="••••••••" required />
+          </label>
+          <button type="submit" class="btn-primary" [disabled]="loadingAuth">
+            {{ loadingAuth ? 'Authenticating...' : 'Sign In with JWT' }}
+          </button>
+          <div class="error-banner" *ngIf="loginError">{{ loginError }}</div>
+        </form>
+
+        <div class="demo-section">
+          <h3>Quick Demo Accounts (Real JWT + BCrypt Auth)</h3>
+          <div class="demo-grid">
+            <button
+              type="button"
+              class="demo-btn"
+              *ngFor="let acc of demoAccounts"
+              (click)="loginWithDemo(acc)"
+            >
+              <span class="demo-tenant">{{ acc.tenantLabel }}</span>
+              <span class="demo-user">{{ acc.username }}</span>
+              <span class="role-pill" [ngClass]="'role-' + acc.role.toLowerCase()">{{ acc.role }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </ng-container>
+
+  <!-- DASHBOARD VIEW -->
+  <ng-template #dashboardTpl>
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="logo-mark">SHIVAIZER AI</span>
+        <div class="tenant-pill">
+          <strong>{{ currentUser?.tenantName }}</strong>
+          <span class="db-badge">DB: {{ currentUser?.dbName }}</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="identity-box">
+          <span class="user-name">{{ currentUser?.fullName }}</span>
+          <span class="role-pill" [ngClass]="'role-' + (currentUser?.role || '').toLowerCase()">
+            {{ currentUser?.role }}
+          </span>
+        </div>
+        <button type="button" class="btn-outline" (click)="logout()">Logout</button>
+      </div>
+    </header>
+
+    <!-- ERP KPI OVERVIEW -->
+    <section class="overview-strip" *ngIf="overview">
+      <div class="ov-card">
+        <span class="ov-label">Active SKUs</span>
+        <strong class="ov-val">{{ overview.inventorySummary?.total_skus ?? '-' }}</strong>
+        <span class="ov-sub">Net stock: {{ overview.inventorySummary?.net_available_units ?? 0 }}</span>
+      </div>
+      <div class="ov-card">
+        <span class="ov-label">Low Stock Alerts</span>
+        <strong class="ov-val warn">{{ overview.inventorySummary?.low_stock_count ?? 0 }}</strong>
+        <span class="ov-sub">At or below reorder level</span>
+      </div>
+      <div class="ov-card" *ngIf="overview.salesSummary; else lockedSales">
+        <span class="ov-label">Total Sales Revenue</span>
+        <strong class="ov-val pos">{{ formatCurrency(overview.salesSummary.total_revenue) }}</strong>
+        <span class="ov-sub">{{ overview.salesSummary.total_orders }} sales orders</span>
+      </div>
+      <ng-template #lockedSales>
+        <div class="ov-card locked">
+          <span class="ov-label">Sales Revenue</span>
+          <strong class="ov-val">RBAC Restricted</strong>
+          <span class="ov-sub">Not permitted for {{ currentUser?.role }}</span>
+        </div>
+      </ng-template>
+      <div class="ov-card" *ngIf="overview.purchaseSummary; else lockedPurchase">
+        <span class="ov-label">Procurement Spend</span>
+        <strong class="ov-val">{{ formatCurrency(overview.purchaseSummary.total_spend) }}</strong>
+        <span class="ov-sub">{{ overview.activeVendors ?? 0 }} active vendors</span>
+      </div>
+      <ng-template #lockedPurchase>
+        <div class="ov-card locked">
+          <span class="ov-label">Procurement & Vendors</span>
+          <strong class="ov-val">RBAC Restricted</strong>
+          <span class="ov-sub">Not permitted for {{ currentUser?.role }}</span>
+        </div>
+      </ng-template>
+    </section>
+
+    <!-- MODULE TABS -->
+    <nav class="tab-bar">
+      <button type="button" [class.active]="activeTab === 'copilot'" (click)="selectTab('copilot')">
+        AI Copilot & Analytics
+      </button>
+      <button type="button" [class.active]="activeTab === 'inventory'" (click)="selectTab('inventory')">
+        Inventory
+      </button>
+      <button type="button" [class.active]="activeTab === 'sales'" (click)="selectTab('sales')">
+        Sales Orders
+      </button>
+      <button type="button" [class.active]="activeTab === 'purchases'" (click)="selectTab('purchases')">
+        Purchase Orders
+      </button>
+      <button type="button" [class.active]="activeTab === 'vendors'" (click)="selectTab('vendors')">
+        Vendors
+      </button>
+      <button type="button" [class.active]="activeTab === 'audit'" (click)="selectTab('audit')">
+        Audit Logs (Admin)
+      </button>
+    </nav>
+
+    <main class="workspace">
+      <!-- LEFT MAIN PANEL -->
+      <section class="main-panel">
+        <ng-container *ngIf="activeTab === 'copilot'">
+          <div class="card copilot-box">
+            <h2>Ask Shivaizer ERP Copilot</h2>
+            <form (ngSubmit)="askCopilot()" class="prompt-row">
+              <input
+                type="text"
+                [(ngModel)]="prompt"
+                name="prompt"
+                placeholder="Ask about sales trends, Delhi NCR vendors, stockout risk, or BOM..."
+              />
+              <button type="submit" class="btn-primary" [disabled]="loadingCopilot">
+                {{ loadingCopilot ? 'Running...' : 'Ask Copilot' }}
+              </button>
+            </form>
+
+            <div class="chips-wrap">
+              <button
+                type="button"
+                *ngFor="let sp of samplePrompts"
+                class="chip"
+                [class.chip-sec]="sp.kind === 'security'"
+                (click)="runSamplePrompt(sp.prompt)"
+              >
+                {{ sp.label }}
+              </button>
+            </div>
+          </div>
+
+          <div class="error-banner" *ngIf="copilotError">{{ copilotError }}</div>
+
+          <ng-container *ngIf="copilotResponse as res">
+            <div class="card answer-card" [class.blocked-card]="res.status === 'blocked'">
+              <div class="answer-head">
+                <span class="status-pill" [class.pill-ok]="res.status === 'ok'" [class.pill-blk]="res.status === 'blocked'">
+                  {{ res.status === 'ok' ? 'ALLOWED & VERIFIED' : 'BLOCKED BY SECURITY POLICY (403)' }}
+                </span>
+                <span class="meta-text" *ngIf="res.security_trace">
+                  Tool: {{ res.security_trace.tool_used || 'guard' }} · {{ res.security_trace.latency_ms }} ms
+                </span>
+              </div>
+              <p class="answer-text">{{ res.answer }}</p>
+            </div>
+
+            <div class="kpi-grid" *ngIf="res.kpis && res.kpis.length > 0">
+              <div class="kpi-card" *ngFor="let k of res.kpis" [ngClass]="'tone-' + k.tone">
+                <span class="kpi-label">{{ k.label }}</span>
+                <strong class="kpi-val">{{ k.value }}</strong>
+                <span class="kpi-sub" *ngIf="k.subtext">{{ k.subtext }}</span>
+              </div>
+            </div>
+
+            <!-- CHART VISUALIZATION -->
+            <div class="card chart-card" *ngIf="res.chart as ch">
+              <div class="chart-head">
+                <h3>{{ ch.title }}</h3>
+                <span class="anomaly-badge" *ngIf="ch.anomalies && ch.anomalies.length > 0">
+                  Anomaly Spike: {{ ch.anomalies.join(', ') }}
+                </span>
+              </div>
+
+              <div *ngIf="ch.chart_type === 'line'" class="line-chart-wrap">
+                <svg viewBox="0 0 560 175" class="line-svg">
+                  <polyline
+                    fill="none"
+                    stroke="#2563eb"
+                    stroke-width="3"
+                    [attr.points]="getLinePolylinePoints(ch)"
+                  />
+                  <ng-container *ngFor="let val of ch.values; let i = index">
+                    <circle
+                      [attr.cx]="getLinePointCoord(ch, i).x"
+                      [attr.cy]="getLinePointCoord(ch, i).y"
+                      [attr.r]="ch.anomalies.includes(ch.labels[i]) ? 6 : 4"
+                      [attr.fill]="ch.anomalies.includes(ch.labels[i]) ? '#dc2626' : '#2563eb'"
+                    />
+                  </ng-container>
+                </svg>
+                <div class="x-labels">
+                  <span *ngFor="let lbl of ch.labels">{{ lbl }}</span>
+                </div>
+              </div>
+
+              <div *ngIf="ch.chart_type === 'bar'" class="bar-chart">
+                <div class="bar-col" *ngFor="let val of ch.values; let i = index">
+                  <span class="bar-num">{{ val }}</span>
+                  <div class="bar-track">
+                    <div class="bar-fill" [style.height.%]="getBarHeightPct(ch, val)"></div>
+                  </div>
+                  <span class="bar-lbl" [title]="ch.labels[i]">{{ ch.labels[i] }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- DATA TABLE -->
+            <div class="card table-card" *ngIf="res.table_rows && res.table_rows.length > 0">
+              <h3>Returned ERP Records ({{ res.table_rows.length }})</h3>
+              <div class="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th *ngFor="let col of res.table_columns">{{ col }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr *ngFor="let row of res.table_rows">
+                      <td *ngFor="let col of res.table_columns">{{ row[col] }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </ng-container>
+        </ng-container>
+
+        <!-- DIRECT ERP MODULE EXPLORER (PROVING BACKEND RBAC) -->
+        <ng-container *ngIf="activeTab !== 'copilot'">
+          <div class="card table-card">
+            <h3>Direct Spring Boot REST Endpoint: /api/{{ activeTab === 'audit' ? 'audit/logs' : 'erp/' + activeTab }}</h3>
+            <div *ngIf="loadingModule" class="muted">Loading from {{ currentUser?.dbName }}...</div>
+            <div *ngIf="moduleError" class="error-banner">{{ moduleError }}</div>
+            <div class="table-scroll" *ngIf="!loadingModule && !moduleError && moduleRows.length > 0">
+              <table>
+                <thead>
+                  <tr>
+                    <th *ngFor="let col of moduleColumns">{{ col }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr *ngFor="let row of moduleRows">
+                    <td *ngFor="let col of moduleColumns">{{ row[col] }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div *ngIf="!loadingModule && !moduleError && moduleRows.length === 0" class="muted">
+              No records returned.
+            </div>
+          </div>
+        </ng-container>
+      </section>
+
+      <!-- RIGHT SECURITY & TRACE SIDEBAR -->
+      <aside class="side-panel">
+        <div class="card sec-card">
+          <h3>Zero-Trust Security Trace</h3>
+          <ng-container *ngIf="copilotResponse?.security_trace as tr; else idleTrace">
+            <dl class="trace-list">
+              <dt>Tenant ID</dt><dd>{{ tr.tenant_id }}</dd>
+              <dt>MySQL Database</dt><dd><code>{{ tr.db_name }}</code></dd>
+              <dt>Read-Only DB User</dt><dd><code>{{ tr.db_user }}</code></dd>
+              <dt>Verified Role</dt><dd>{{ tr.role }}</dd>
+              <dt>LLM Engine</dt><dd>{{ tr.llm_mode_used }}</dd>
+              <dt>Prompt Guard</dt><dd>{{ tr.prompt_guard_passed ? 'PASSED' : 'BLOCKED' }}</dd>
+              <dt>RBAC Decision</dt>
+              <dd>
+                <strong [class.txt-ok]="tr.rbac_decision === 'ALLOWED'" [class.txt-blk]="tr.rbac_decision === 'BLOCKED'">
+                  {{ tr.rbac_decision }}
+                </strong>
+              </dd>
+              <dt>Masked Columns</dt>
+              <dd>{{ tr.masked_columns.length ? tr.masked_columns.join(', ') : 'None' }}</dd>
+            </dl>
+
+            <div class="sql-box" *ngIf="tr.validated_sql">
+              <span class="sql-title">AST-Validated SQL (sqlglot)</span>
+              <pre>{{ tr.validated_sql }}</pre>
+            </div>
+
+            <div class="block-box" *ngIf="tr.block_reason">
+              <span class="sql-title">Block Reason</span>
+              <p>{{ tr.block_reason }}</p>
+            </div>
+          </ng-container>
+          <ng-template #idleTrace>
+            <p class="muted">Run any Copilot query to inspect tenant DB routing, RBAC policy decisions, and validated SQL.</p>
+          </ng-template>
+        </div>
+
+        <div class="card sec-card">
+          <h3>Header Spoof Attack Simulator</h3>
+          <p class="muted small">
+            Sends a forged <code>X-Tenant-Id</code> header differing from your JWT to verify Spring Boot rejects client tampering.
+          </p>
+          <button type="button" class="btn-danger-outline" (click)="runSpoofAttackTest()">
+            Test X-Tenant-Id Spoof
+          </button>
+          <div class="spoof-res" *ngIf="spoofProbeResult">{{ spoofProbeResult }}</div>
+        </div>
+      </aside>
+    </main>
+  </ng-template>
+</div>

@@ -1,0 +1,8 @@
+app:
+  jwt:
+    secret: test-jwt-secret-key-at-least-32-bytes-long-2026
+    expiration-ms: 3600000
+  internal:
+    secret: test-internal-hmac-secret-key-2026
+  ai-service:
+    url: http://localhost:18000

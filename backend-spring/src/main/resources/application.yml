@@ -1,0 +1,27 @@
+server:
+  port: ${SPRING_BOOT_PORT:8080}
+
+spring:
+  application:
+    name: shivaizer-erp-copilot-gateway
+  config:
+    import: optional:file:../.env[.properties],optional:file:.env[.properties]
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:shivaizer-local-dev-jwt-secret-key-2026-min-32-chars}
+    expiration-ms: ${JWT_EXPIRATION_MS:28800000}
+  internal:
+    secret: ${INTERNAL_SERVICE_SECRET:shivaizer-internal-spring-to-fastapi-hmac-secret-2026}
+  ai-service:
+    url: ${AI_SERVICE_URL:http://localhost:8000}
+  cors:
+    allowed-origin: http://localhost:${ANGULAR_PORT:4200}
+  mysql:
+    host: ${MYSQL_HOST:127.0.0.1}
+    port: ${MYSQL_PORT:3306}
+    username: ${MYSQL_ADMIN_USER:root}
+    password: ${MYSQL_ADMIN_PASSWORD:}
+    control-db: ${MYSQL_CONTROL_DB:shivaizer_control}
+    tenant-alpha-db: ${MYSQL_TENANT_ALPHA_DB:shivaizer_tenant_alpha}
+    tenant-beta-db: ${MYSQL_TENANT_BETA_DB:shivaizer_tenant_beta}

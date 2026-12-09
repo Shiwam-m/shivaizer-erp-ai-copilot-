@@ -1,0 +1,32 @@
+# Environment & Secrets (never commit real keys or passwords)
+.env
+*.local.env
+
+# Python / FastAPI
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Java / Spring Boot / Maven
+backend-spring/target/
+backend-spring/.mvn/wrapper/maven-wrapper.jar
+*.log
+
+# Node / Angular
+frontend-angular/node_modules/
+frontend-angular/dist/
+frontend-angular/.angular/
+
+# IDE, Scratch & Tool Hooks
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+.github/modernize/
+overView.md
+*.ipynb
