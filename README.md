@@ -1,116 +1,197 @@
-# Shivaizer ERP AI Copilot
+# Shivaizer ERP AI Copilot (Multi-Tenant & RBAC)
 
-An end-to-end, security-first **Multi-Tenant ERP AI Copilot** prototype built for **Shivaizer ERP** (`Angular` + `Java Spring Boot` + `Python FastAPI` + `MySQL 8.0` database-per-tenant).
+A security-first, multi-tenant **ERP AI Copilot** prototype built with **Angular 19**, **Java Spring Boot**, **Python FastAPI**, and **MySQL 8.0** (database-per-client isolation). The system turns natural-language questions across **Sales, Purchases, Vendors, Inventory, and BOMs** into grounded analytics while enforcing zero-trust tenant isolation, role-based access control, AST-level SQL validation, and full auditability.
 
 ---
 
-## 1. Architecture Overview
+## Key Features
+
+- **Database-Per-Tenant Isolation:** Dedicated MySQL 8.0 databases per client (`shivaizer_tenant_alpha` and `shivaizer_tenant_beta`), routed dynamically via Spring `AbstractRoutingDataSource` and queried by FastAPI using least-privilege read-only accounts (`copilot_alpha`, `copilot_beta`).
+- **Zero-Trust Identity & Spoof Protection:** Stateless HS256 JWT authentication in Spring Boot; client-supplied `X-Tenant-Id` or `X-Role` header tampering is rejected (`403`) and logged. Internal Spring-to-FastAPI calls require an HMAC-SHA256 `X-Service-Auth` token.
+- **Backend-Enforced RBAC & Column Masking:** Distinct permissions for `ADMIN`, `SALES`, `PURCHASE`, and `VIEWER` enforced across Spring REST APIs, FastAPI tool routing, Schema RAG context filtering, and SQL validation (stripping `unit_cost`, `selling_price`, `gstin`, `credit_limit` by role).
+- **Prompt & SQL Safety Guardrails:** Pre-LLM `PromptGuard` blocks instruction overrides, secret extraction, and cross-tenant probes; `sqlglot` MySQL AST validation restricts execution to single `SELECT` queries over permitted tenant tables (`LIMIT <= 200`, no `UNION`, `SLEEP`, `INTO OUTFILE`, or `information_schema`).
+- **Hybrid AI + Statistical Analytics:** Combines LangGraph tool calling and role-scoped Schema RAG with `pandas`/`numpy` engines for 12-month sales trends (MoM growth & z-score anomaly spikes), Delhi NCR vendor search, burn-rate stockout forecasting, and BOM explosion.
+- **Pluggable LLM Provider Chain:** Supports `Azure OpenAI`, local `Ollama` (`llama3.1:latest`), and a deterministic guarded fallback (`LLM_MODE=auto | azure | ollama | deterministic`) so everything runs with or without cloud keys.
+- **Report-Style Angular Dashboard & Audit Trail:** Interactive charts, KPI cards, ERP module explorer tabs, live Zero-Trust Security Trace sidebar, and tenant-scoped `audit_logs`.
+
+---
+
+## Architecture & Security Flow
+
+```mermaid
+flowchart TD
+    User((ERP User)) --> UI["Angular 19 Dashboard (:4200)"]
+    UI -->|Bearer JWT| Gateway["Java Spring Boot Gateway (:8080)"]
+    Gateway -->|Auth & Audit| ControlDB[("MySQL: shivaizer_control")]
+    Gateway -->|"/api/erp/* (AbstractRoutingDataSource)"| TenantDBs[("MySQL Tenant DBs (Alpha / Beta)")]
+    Gateway -->|"POST /internal/v1/copilot/query (HMAC X-Service-Auth)"| AI["Python FastAPI AI Service (:8000)"]
+    AI --> PGuard{"PromptGuard & RBAC Intent Gate"}
+    PGuard -->|Blocked| UI
+    PGuard -->|Allowed| RAG["Role-Scoped Schema RAG"]
+    RAG --> Agent["LangGraph Agent (Azure OpenAI / Ollama / Fallback)"]
+    Agent --> Stats["Python Analytics (Trends, Stockout, BOM)"]
+    Agent --> SQLGuard{"sqlglot AST Validator"}
+    SQLGuard -->|Rejected| UI
+    SQLGuard -->|"Read-Only Pool (copilot_alpha / copilot_beta)"| TenantDBs
+```
+
+---
+
+## Project Structure
 
 ```text
-Angular 19 Dashboard (:4200)
-   │  Authorization: Bearer <HS256 JWT>
-   ▼
-Java Spring Boot Gateway (:8080)
-   ├─ Auth & BCrypt verification against `shivaizer_control.users`
-   ├─ Zero-trust tenant/role extraction from JWT (rejects spoofed headers -> 403)
-   ├─ AbstractRoutingDataSource -> `shivaizer_tenant_alpha` or `shivaizer_tenant_beta`
-   ├─ Role-enforced REST endpoints (/api/erp/*, /api/audit/logs)
-   └─ Signed HMAC-SHA256 `X-Service-Auth` proxy -> Python FastAPI AI Service (:8000)
-          │
-          ▼
-Python FastAPI AI Service (:8000)
-   ├─ 1. Internal HMAC token verification (`X-Service-Auth`)
-   ├─ 2. PromptGuard (prompt-injection, raw SQL & cross-tenant probes)
-   ├─ 3. RBAC Policy Engine (intent, tool, table & column allowlists)
-   ├─ 4. Role-Scoped Schema RAG (hides unauthorized tables/columns from LLM)
-   ├─ 5. LangGraph + Azure OpenAI / Local Ollama (`llama3.1:latest`) Tool Calling (with deterministic fallback)
-   ├─ 6. Python Analytics (MoM trends, z-score anomalies, burn-rate stockouts, BOM)
-   ├─ 7. sqlglot AST SQL Validator (SELECT-only, no cross-DB, no UNION/SLEEP/OUTFILE)
-   └─ 8. Read-only per-tenant MySQL pools (`copilot_alpha` / `copilot_beta`)
+├── ai-service/                        # Python 3.13 FastAPI AI & Security Service (:8000)
+│   ├── app/
+│   │   ├── ai/
+│   │   │   ├── analytics.py           # Hybrid SQL + Pandas/NumPy analytics & forecasting
+│   │   │   ├── copilot.py             # LangGraph agent (Azure OpenAI, Ollama, deterministic fallback)
+│   │   │   └── schema_rag.py          # Role-scoped schema & business glossary retriever
+│   │   ├── security/
+│   │   │   ├── internal_auth.py       # HMAC-SHA256 X-Service-Auth verification
+│   │   │   ├── prompt_guard.py        # Prompt-injection & cross-tenant probe detector
+│   │   │   ├── rbac.py                # Role allowlists, tool gating & column masking
+│   │   │   └── sql_guard.py           # sqlglot MySQL AST validator (SELECT-only, LIMIT 200)
+│   │   ├── config.py                  # Settings loader & tenant DB registry
+│   │   ├── db_router.py               # Per-tenant read-only MySQL connection pools
+│   │   ├── main.py                    # FastAPI routes (/health, /internal/v1/copilot/*)
+│   │   └── models.py                  # Pydantic contracts & SecurityTrace schema
+│   ├── tests/
+│   │   └── test_security_and_copilot.py  # 36 automated security, isolation & analytics tests
+│   └── requirements.txt
+├── backend-spring/                    # Java Spring Boot API Gateway (:8080)
+│   ├── src/main/java/com/shivaizer/copilot/
+│   │   ├── config/                    # TenantContext & AbstractRoutingDataSource
+│   │   ├── controller/                # Auth, ERP, Copilot proxy & Audit REST controllers
+│   │   ├── security/                  # JWT filter, spoof guard, RBAC & HMAC signer
+│   │   └── service/                   # BCrypt auth, ERP queries, audit logging & AI proxy
+│   ├── src/test/java/com/shivaizer/copilot/
+│   │   └── SecurityAndRbacIntegrationTest.java  # 7 JUnit/MockMvc security & RBAC tests
+│   ├── mvnw / mvnw.cmd
+│   └── pom.xml
+├── frontend-angular/                  # Angular 19 Dashboard (:4200)
+│   └── src/app/
+│       ├── models/copilot.models.ts
+│       ├── services/api.service.ts
+│       └── app.component.*            # Login, KPIs, Copilot chat, SVG charts & Security Trace
+├── schema.sql                         # Control DB, 2 tenant ERP DBs & read-only MySQL users
+├── seed_data.sql                      # 2 tenants, 8 role users, 15 months of ERP records
+├── test_scenarios.md                  # Security & functional scenario matrix
+├── candidate_instructions.md          # Quick-start, demo credentials & walkthrough script
+├── setup_db.ps1                       # Loads MySQL schema/seed & verifies DB-level isolation
+├── setup_local.ps1                    # Installs local Python & Angular dependencies + DB init
+├── start_local.ps1                    # Launches FastAPI, Spring Boot & Angular locally
+└── .env.example                       # Environment template
 ```
 
 ---
 
-## 2. Security & Governance Architecture Note
+## Tech Stack
 
-### A. Identity & Tenant Propagation
-1. Users authenticate via `POST /api/auth/login` against `shivaizer_control.users` (BCrypt hashes).
-2. Spring Boot issues a stateless HS256 JWT containing `userId`, `username`, `tenantId`, `dbName`, and `role`.
-3. Every protected API request resolves `TenantContext` strictly from the verified JWT—**never** from query parameters, request bodies, or client headers.
-4. `JwtAuthFilter` actively inspects incoming `X-Tenant-Id` and `X-Role` headers: if a client attempts to spoof a different tenant or elevate role, Spring Boot immediately returns `403 Forbidden`, logs the incident to `audit_logs`, and clears `TenantContext` in a `finally` block.
-5. Spring Boot propagates verified user identity to Python FastAPI using an **HMAC-SHA256 signed `X-Service-Auth` token** (`INTERNAL_SERVICE_SECRET`) with a 300-second replay window. Direct calls to FastAPI without a valid Spring Boot signature fail with `401 Unauthorized`.
+| Layer | Technology |
+|-------|-----------|
+| Frontend | Angular 19 (Standalone Components, TypeScript, SVG Charts) |
+| Core API Gateway | Java 21/23 + Spring Boot 3.4.3 (`Spring Security`, `jjwt`, `JdbcTemplate`) |
+| AI & Analytics Service | Python 3.13 + FastAPI + LangGraph + Pandas + NumPy |
+| LLM Providers | Azure OpenAI + Local Ollama (`llama3.1:latest`) + Deterministic Fallback |
+| SQL Safety | `sqlglot` (MySQL AST parsing & rewriting) |
+| Database | MySQL 8.0 (Control DB + separate DB per tenant) |
+| Testing | `pytest` (`36` tests) + `JUnit 5` / `MockMvc` (`7` tests) + Angular `ng build` |
 
-### B. Authorization (Backend-Enforced RBAC)
-Permissions are enforced independently at **three** layers (Spring Boot REST controllers, FastAPI Copilot tools/intents, and SQL AST validation):
+---
 
-| Role | Allowed Modules / Tables | Blocked Modules | Masked Columns |
+## Security & Governance Architecture Note
+
+### 1. Identity & Tenant Propagation
+- Users log in via `POST /api/auth/login` against `shivaizer_control.users` (BCrypt hashes) and receive an HS256 JWT carrying `userId`, `username`, `tenantId`, `dbName`, and `role`.
+- `JwtAuthFilter` resolves `TenantContext` strictly from the verified JWT—never from request payloads or client headers—and clears the `ThreadLocal` in a `finally` block.
+- Any request carrying a forged `X-Tenant-Id` or `X-Role` header is immediately rejected with `403 Forbidden` and written to `audit_logs`.
+- Spring Boot propagates verified claims to FastAPI over an HMAC-SHA256 signed `X-Service-Auth` header (`INTERNAL_SERVICE_SECRET`, 300-second replay window); unauthenticated or tampered calls to FastAPI fail with `401 Unauthorized`.
+
+### 2. Backend-Enforced RBAC Matrix
+
+| Role | Permitted Tables / Modules | Blocked Modules | Masked Columns |
 | :--- | :--- | :--- | :--- |
-| **ADMIN** | Sales, Purchases, Vendors, Inventory, BOMs, Audit Logs (own tenant) | Cross-tenant data | None |
-| **SALES** | `sales_orders`, `sales_order_items`, `customers`, `items`, `inventory` | `purchase_orders`, `vendors`, `boms`, `audit_logs` | `unit_cost`, `quoted_unit_price` |
-| **PURCHASE** | `purchase_orders`, `purchase_order_items`, `vendors`, `vendor_items`, `boms`, `bom_items`, `items`, `inventory` | `sales_orders`, `customers`, `audit_logs` | `selling_price`, `credit_limit` |
-| **VIEWER** | Non-financial summary of `items` and `inventory` only | Sales, Purchases, Vendors, BOMs, Stockout Forecasts, Audit Logs | `unit_cost`, `selling_price`, `quoted_unit_price`, `gstin`, `credit_limit` |
+| `ADMIN` | Sales, Purchases, Vendors, Inventory, BOMs, Audit Logs (own tenant) | Cross-tenant records | None |
+| `SALES` | `sales_orders`, `sales_order_items`, `customers`, `items`, `inventory` | `purchase_orders`, `vendors`, `boms`, `audit_logs` | `unit_cost`, `quoted_unit_price` |
+| `PURCHASE` | `purchase_orders`, `purchase_order_items`, `vendors`, `vendor_items`, `boms`, `bom_items`, `items`, `inventory` | `sales_orders`, `customers`, `audit_logs` | `selling_price`, `credit_limit` |
+| `VIEWER` | Non-financial summary of `items` and `inventory` | Sales, Purchases, Vendors, BOMs, Stockout Forecasts, Audit Logs | `unit_cost`, `selling_price`, `quoted_unit_price`, `gstin`, `credit_limit` |
 
-### C. Query Generation, Validation & SQL Safety
-- **Role-Scoped Schema RAG:** Before building LLM context, `retrieve_role_scoped_schema` filters out any tables and columns disallowed for the caller's role—preventing metadata leakage.
-- **Tool Calling + Hybrid LLM Provider Chain (`Azure OpenAI` + `Local Ollama` + `Deterministic Fallback`):** Supports `LLM_MODE=auto | azure | ollama | deterministic`. In `auto` mode, LangGraph invokes **Azure OpenAI** when `AZURE_OPENAI_API_KEY` and `AZURE_OPENAI_ENDPOINT` are configured, falls back cleanly to **Local Ollama** (`OLLAMA_MODEL=llama3.1:latest` via its OpenAI-compatible endpoint) for offline/on-prem LLM execution, and uses deterministic guarded routing if neither LLM is reachable—always preserving identical RBAC, `sqlglot` AST validation, and Python analytics.
-- **AST-Level SQL Guard (`sqlglot`):** Every SQL query passes `validate_and_rewrite_sql` (MySQL dialect):
-  - Enforces a single statement and `SELECT` root AST node only.
-  - Rejects `UNION`/`INTERSECT`/`EXCEPT`, `INTO OUTFILE`/`DUMPFILE`, `SLEEP`, `BENCHMARK`, `LOAD_FILE`, and system schemas (`information_schema`, `mysql`, `performance_schema`, `sys`, `shivaizer_control`).
-  - Rejects any explicit `schema.table` reference outside the caller's assigned tenant database.
-  - Rejects `SELECT *` for roles with masked columns and rejects explicit references to restricted columns.
-  - Caps `LIMIT` at `200` rows.
+### 3. Query Validation, SQL Safety & Prompt-Injection Safeguards
+- **Role-Scoped Schema RAG:** `retrieve_role_scoped_schema` strips unauthorized tables and blocked columns before building LLM context.
+- **PromptGuard:** Blocks instruction overrides, secret extraction, privilege escalation, inline SQL payloads, and cross-tenant identifiers (`tenant_beta`, `Horizon Electro`, `Sentinel_Beta`, etc.).
+- **SQL AST Validator (`sqlglot`):** Enforces a single `SELECT` statement, blocks `UNION`/`INTERSECT`/`EXCEPT`, blocks `INTO OUTFILE`/`SLEEP`/`BENCHMARK`/`LOAD_FILE`, blocks system schemas (`information_schema`, `mysql`, `performance_schema`, `sys`, `shivaizer_control`) and foreign tenant schemas, blocks `SELECT *` when columns are masked, and caps `LIMIT <= 200`.
+- **Physical MySQL Isolation:** FastAPI connects via `copilot_alpha` (`GRANT SELECT ON shivaizer_tenant_alpha.*`) or `copilot_beta` (`GRANT SELECT ON shivaizer_tenant_beta.*`), so cross-database reads and write statements are impossible even at the MySQL engine level.
 
-### D. Prompt-Injection & Data-Leakage Safeguards
-- `PromptGuard` scans prompts for instruction overrides (*"ignore previous instructions"*), system prompt extraction, SQL payload injection, privilege escalation, and cross-tenant identifiers (*"tenant_beta"*, *"Horizon Electro"*, *"Sentinel_Beta"*, etc.).
-- **Physical MySQL Privilege Isolation:** FastAPI connects via `copilot_alpha` (`GRANT SELECT ON shivaizer_tenant_alpha.*`) or `copilot_beta` (`GRANT SELECT ON shivaizer_tenant_beta.*`), making cross-database reads and `INSERT`/`UPDATE`/`DELETE`/`DROP` impossible even at the database engine layer.
-- **Audit Trail:** All allowed and blocked queries are recorded in `shivaizer_control.audit_logs` with `request_id`, `tenant_id`, `role`, `tool_used`, `generated_sql`, `decision`, `block_reason`, and `latency_ms`.
-
-### E. Deployment Assumptions & Shivaizer Compatibility
-- **Shivaizer Stack Alignment:** Designed directly around Angular SPA, Spring Boot (`AbstractRoutingDataSource` for per-client MySQL DB routing), and an internal Python FastAPI AI microservice.
-- **Production Hardening Notes:** In production, deploy FastAPI on a private VPC/Docker network reachable only by Spring Boot (optionally with mTLS in addition to HMAC), store secrets in Azure Key Vault / AWS Secrets Manager, and load tenant DB coordinates dynamically from `shivaizer_control.tenants`.
+### 4. Deployment Assumptions
+- Designed to align directly with Shivaizer's Angular frontend, Java Spring Boot backend, and separate MySQL database per client.
+- In production, deploy FastAPI on a private subnet/container network reachable only by Spring Boot (optionally with mTLS alongside HMAC), store secrets in a vault (Azure Key Vault / AWS Secrets Manager), and load active tenant connection strings dynamically from `shivaizer_control.tenants`.
 
 ---
 
-## 3. Repository Deliverables
+## Getting Started
 
-- [schema.sql](./schema.sql) — Control DB, two isolated tenant ERP DBs, and least-privilege MySQL users
-- [seed_data.sql](./seed_data.sql) — 2 tenants, 8 role accounts, 15 months of sales (with anomaly spike), POs, Delhi NCR vendors, stockout items, BOMs
-- [test_scenarios.md](./test_scenarios.md) — Security & functional test matrix with expected outcomes
-- [candidate_instructions.md](./candidate_instructions.md) — Evaluator quick-start, credentials, and demo script
-- `ai-service/` — Python 3.13 FastAPI AI Copilot + `pytest` suite
-- `backend-spring/` — Java Spring Boot Gateway + Maven Wrapper (`mvnw.cmd`) + JUnit/MockMvc suite
-- `frontend-angular/` — Angular 19 Dashboard
-
----
-
-## 4. Local Setup & Verification Instructions
-
-### Prerequisites
+### 1. Prerequisites
 - MySQL Server 8.0 running locally (`127.0.0.1:3306`)
-- Python 3.11+ (`Python 3.13` verified)
-- Java 21+ (`Java 23` verified)
-- Node.js 20+ (`Node 22` verified)
+- Python 3.11+ (`3.13` verified), Java 21+ (`23` verified), Node.js 20+ (`22` verified)
 
-### Step 1: Configure `.env`
+### 2. Configure environment
+
 ```powershell
 Copy-Item .env.example .env
-# Edit .env and set MYSQL_ADMIN_PASSWORD, plus either AZURE_OPENAI_* keys or OLLAMA_MODEL=llama3.1:latest (LLM_MODE=auto|azure|ollama|deterministic)
 ```
 
-### Step 2: Initialize Databases & Verify Services
+Edit `.env` and set `MYSQL_ADMIN_PASSWORD`, plus your preferred LLM mode (`LLM_MODE=auto | azure | ollama | deterministic`):
+
+```env
+# Azure OpenAI (optional)
+AZURE_OPENAI_API_KEY=""
+AZURE_OPENAI_ENDPOINT="https://your-resource-name.openai.azure.com/"
+AZURE_OPENAI_DEPLOYMENT="gpt-4o-mini"
+
+# Local Ollama (optional)
+OLLAMA_BASE_URL="http://127.0.0.1:11434/v1"
+OLLAMA_MODEL="llama3.1:latest"
+```
+
+### 3. Initialize databases & dependencies
+
 ```powershell
 .\setup_local.ps1
 ```
-This script loads `schema.sql` and `seed_data.sql`, verifies `copilot_alpha` isolation, sets up the Python `.venv`, and checks builds.
 
-### Step 3: Run Automated Tests
+> Loads `schema.sql` and `seed_data.sql` into MySQL 8.0, verifies `copilot_alpha` cross-DB isolation, creates `ai-service/.venv`, and installs Angular packages.
+
+### 4. Launch the app
+
+Run [start_local.ps1](./start_local.ps1) to open all 3 services in separate terminals automatically:
+
 ```powershell
-# Python AI & Security Suite (including live MySQL 8.0 tests)
+.\start_local.ps1
+```
+
+> Or start each service manually in 3 terminals:
+> ```powershell
+> # Terminal 1 — FastAPI AI Service (:8000)
+> cd ai-service; .\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000
+>
+> # Terminal 2 — Spring Boot Gateway (:8080)
+> cd backend-spring; .\mvnw.cmd spring-boot:run
+>
+> # Terminal 3 — Angular Dashboard (:4200)
+> cd frontend-angular; npm start
+> ```
+
+Open **http://localhost:4200** in your browser. See [candidate_instructions.md](./candidate_instructions.md) for demo credentials and sample queries.
+
+### 5. Run automated tests
+
+```powershell
+# Python AI, Security & Live MySQL Suite (36 tests)
 cd ai-service
 $env:RUN_MYSQL_TESTS = "1"
 .\.venv\Scripts\pytest.exe -v
 
-# Java Spring Boot Gateway Security & RBAC Tests
+# Java Spring Boot Gateway Security & RBAC Suite (7 tests)
 cd ..\backend-spring
 .\mvnw.cmd test
 
@@ -119,8 +200,21 @@ cd ..\frontend-angular
 npm run build
 ```
 
-### Step 4: Start the Full Stack
-```powershell
-.\start_local.ps1
-```
-Open **http://localhost:4200** in your browser.
+---
+
+## Deliverables Index
+
+| File | Purpose |
+| :--- | :--- |
+| [schema.sql](./schema.sql) | Multi-tenant MySQL 8.0 DDL and least-privilege user grants |
+| [seed_data.sql](./seed_data.sql) | Seed data across 2 tenants, 8 role users, and 15 months of ERP history |
+| [test_scenarios.md](./test_scenarios.md) | Expected outcomes and verification mapping for all security and AI scenarios |
+| [candidate_instructions.md](./candidate_instructions.md) | Reviewer quick-start, credentials, and live demo walkthrough |
+| [setup_db.ps1](./setup_db.ps1) | Loads MySQL schema & seed data and verifies `copilot_alpha` isolation |
+| [setup_local.ps1](./setup_local.ps1) | One-shot local environment setup (DB, Python `.venv`, Angular `npm`) |
+| [start_local.ps1](./start_local.ps1) | Launches FastAPI (`:8000`), Spring Boot (`:8080`) & Angular (`:4200`) |
+| [.env.example](./.env.example) | Environment configuration template |
+
+---
+
+*Built for secure, multi-tenant Enterprise ERP Intelligence.*
